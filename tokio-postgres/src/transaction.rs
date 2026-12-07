@@ -12,6 +12,7 @@ use crate::{
 };
 use bytes::Buf;
 use futures_util::TryStreamExt;
+use std::pin::pin;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// A representation of a PostgreSQL database transaction.
@@ -53,12 +54,25 @@ impl<'a> Transaction<'a> {
     /// Consumes the transaction, committing all changes made within it.
     pub async fn commit(mut self) -> Result<(), Error> {
         self.done = true;
-        let query = if let Some(sp) = self.savepoint.as_ref() {
-            format!("RELEASE {}", sp.name)
+        let (query, expected) = if let Some(sp) = self.savepoint.as_ref() {
+            (format!("RELEASE {}", sp.name), &b"RELEASE"[..])
         } else {
-            "COMMIT".to_string()
+            ("COMMIT".to_string(), &b"COMMIT"[..])
         };
-        self.client.batch_execute(&query).await
+
+        let mut stream = pin!(self.client.simple_query_raw(&query).await?);
+        let mut tag = None;
+        while let Some(message) = stream.try_next().await? {
+            if let SimpleQueryMessage::CommandComplete(body) = message {
+                tag = Some(body.tag);
+            }
+        }
+
+        match tag.as_deref() {
+            Some(tag) if tag == expected => Ok(()),
+            Some(b"ROLLBACK") => Err(Error::commit_rollback()),
+            _ => Err(Error::unexpected_message()),
+        }
     }
 
     /// Rolls the transaction back, discarding all changes made within it.
