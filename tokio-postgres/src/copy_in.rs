@@ -1,7 +1,6 @@
 use crate::client::{InnerClient, Responses};
 use crate::codec::FrontendMessage;
 use crate::connection::RequestMessages;
-use crate::query::extract_row_affected;
 use crate::{Error, Statement, query, slice_iter};
 use bytes::{Buf, BufMut, BytesMut};
 use futures_channel::mpsc;
@@ -111,8 +110,7 @@ where
                     let this = self.as_mut().project();
                     match ready!(this.responses.poll_next(cx))? {
                         Message::CommandComplete(body) => {
-                            let rows = extract_row_affected(&body)?;
-                            return Poll::Ready(Ok(rows));
+                            return Poll::Ready(Ok(body.rows_affected()));
                         }
                         _ => return Poll::Ready(Err(Error::unexpected_message())),
                     }

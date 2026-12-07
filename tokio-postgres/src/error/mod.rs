@@ -355,6 +355,7 @@ enum Kind {
     ConfigParse,
     Config,
     RowCount,
+    CommitRollback,
     #[cfg(feature = "runtime")]
     Connect,
     Timeout,
@@ -398,6 +399,7 @@ impl fmt::Display for Error {
             Kind::ConfigParse => fmt.write_str("invalid connection string"),
             Kind::Config => fmt.write_str("invalid configuration"),
             Kind::RowCount => fmt.write_str("query returned an unexpected number of rows"),
+            Kind::CommitRollback => fmt.write_str("commit unexpectedly resulted in rollback"),
             #[cfg(feature = "runtime")]
             Kind::Connect => fmt.write_str("error connecting to server"),
             Kind::Timeout => fmt.write_str("timeout waiting for server"),
@@ -507,6 +509,10 @@ impl Error {
 
     pub(crate) fn row_count() -> Error {
         Error::new(Kind::RowCount, None)
+    }
+
+    pub(crate) fn commit_rollback() -> Error {
+        Error::new(Kind::CommitRollback, None)
     }
 
     #[cfg(feature = "runtime")]

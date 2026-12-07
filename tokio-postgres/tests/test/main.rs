@@ -348,12 +348,18 @@ async fn simple_query() {
         .await
         .unwrap();
 
-    match messages[0] {
-        SimpleQueryMessage::CommandComplete(0) => {}
+    match &messages[0] {
+        SimpleQueryMessage::CommandComplete(body) => {
+            assert_eq!(&body.tag[..], b"CREATE TABLE");
+            assert_eq!(body.rows_affected(), 0);
+        }
         _ => panic!("unexpected message"),
     }
-    match messages[1] {
-        SimpleQueryMessage::CommandComplete(2) => {}
+    match &messages[1] {
+        SimpleQueryMessage::CommandComplete(body) => {
+            assert_eq!(&body.tag[..], b"INSERT 0 2");
+            assert_eq!(body.rows_affected(), 2);
+        }
         _ => panic!("unexpected message"),
     }
     match &messages[2] {
@@ -381,11 +387,46 @@ async fn simple_query() {
         }
         _ => panic!("unexpected message"),
     }
-    match messages[5] {
-        SimpleQueryMessage::CommandComplete(2) => {}
+    match &messages[5] {
+        SimpleQueryMessage::CommandComplete(body) => {
+            assert_eq!(&body.tag[..], b"SELECT 2");
+            assert_eq!(body.rows_affected(), 2);
+        }
         _ => panic!("unexpected message"),
     }
     assert_eq!(messages.len(), 6);
+}
+
+#[tokio::test]
+async fn simple_query_empty() {
+    let client = connect("user=postgres").await;
+
+    let messages = client.simple_query("").await.unwrap();
+
+    assert!(matches!(messages[0], SimpleQueryMessage::EmptyQuery));
+    assert_eq!(messages.len(), 1);
+}
+
+#[tokio::test]
+async fn simple_query_commit_tag() {
+    let client = connect("user=postgres").await;
+
+    client.batch_execute("BEGIN").await.unwrap();
+    let messages = client.simple_query("COMMIT").await.unwrap();
+    match &messages[0] {
+        SimpleQueryMessage::CommandComplete(body) => assert_eq!(&body.tag[..], b"COMMIT"),
+        _ => panic!("unexpected message"),
+    }
+    assert_eq!(messages.len(), 1);
+
+    client.batch_execute("BEGIN").await.unwrap();
+    client.batch_execute("SELECT 1/0").await.unwrap_err();
+    let messages = client.simple_query("COMMIT").await.unwrap();
+    match &messages[0] {
+        SimpleQueryMessage::CommandComplete(body) => assert_eq!(&body.tag[..], b"ROLLBACK"),
+        _ => panic!("unexpected message"),
+    }
+    assert_eq!(messages.len(), 1);
 }
 
 #[tokio::test]
@@ -431,6 +472,36 @@ async fn transaction_commit() {
 
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get::<_, &str>(0), "steven");
+}
+
+#[tokio::test]
+async fn transaction_commit_rollback() {
+    let mut client = connect("user=postgres").await;
+
+    client
+        .batch_execute(
+            "CREATE TEMPORARY TABLE foo(
+                id SERIAL,
+                name TEXT
+            )",
+        )
+        .await
+        .unwrap();
+
+    let transaction = client.transaction().await.unwrap();
+    transaction
+        .batch_execute("INSERT INTO foo (name) VALUES ('steven')")
+        .await
+        .unwrap();
+    transaction.batch_execute("SELECT 1/0").await.unwrap_err();
+    let err = transaction.commit().await.unwrap_err();
+    assert_eq!(err.to_string(), "commit unexpectedly resulted in rollback");
+    assert!(err.code().is_none());
+
+    let stmt = client.prepare("SELECT name FROM foo").await.unwrap();
+    let rows = client.query(&stmt, &[]).await.unwrap();
+
+    assert_eq!(rows.len(), 0);
 }
 
 #[tokio::test]

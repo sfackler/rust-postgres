@@ -1,7 +1,6 @@
 use crate::client::{InnerClient, Responses};
 use crate::codec::FrontendMessage;
 use crate::connection::RequestMessages;
-use crate::query::extract_row_affected;
 use crate::{Error, SimpleQueryMessage, SimpleQueryRow};
 use bytes::Bytes;
 use fallible_iterator::FallibleIterator;
@@ -84,12 +83,9 @@ impl Stream for SimpleQueryStream {
         let this = self.project();
         match ready!(this.responses.poll_next(cx)?) {
             Message::CommandComplete(body) => {
-                let rows = extract_row_affected(&body)?;
-                Poll::Ready(Some(Ok(SimpleQueryMessage::CommandComplete(rows))))
+                Poll::Ready(Some(Ok(SimpleQueryMessage::CommandComplete(body))))
             }
-            Message::EmptyQueryResponse => {
-                Poll::Ready(Some(Ok(SimpleQueryMessage::CommandComplete(0))))
-            }
+            Message::EmptyQueryResponse => Poll::Ready(Some(Ok(SimpleQueryMessage::EmptyQuery))),
             Message::RowDescription(body) => {
                 let columns: Arc<[SimpleColumn]> = body
                     .fields()

@@ -3,7 +3,7 @@
 use byteorder::{BigEndian, ByteOrder, ReadBytesExt};
 use bytes::{Bytes, BytesMut};
 use fallible_iterator::FallibleIterator;
-use memchr::memchr;
+use memchr::{memchr, memrchr};
 use std::cmp;
 use std::io::{self, Read};
 use std::ops::Range;
@@ -422,14 +422,31 @@ impl BackendKeyDataBody {
     }
 }
 
+#[derive(Debug)]
 pub struct CommandCompleteBody {
-    tag: Bytes,
+    pub tag: Bytes,
 }
 
 impl CommandCompleteBody {
     #[inline]
     pub fn tag(&self) -> io::Result<&str> {
         get_str(&self.tag)
+    }
+
+    #[inline]
+    pub fn rows_affected(&self) -> u64 {
+        let Some(idx) = memrchr(b' ', &self.tag) else {
+            return 0;
+        };
+
+        let mut rows: u64 = 0;
+        for &b in &self.tag[idx + 1..] {
+            if !b.is_ascii_digit() {
+                return 0;
+            }
+            rows = rows.wrapping_mul(10).wrapping_add(u64::from(b - b'0'));
+        }
+        rows
     }
 }
 
@@ -900,4 +917,36 @@ fn find_null(buf: &[u8], start: usize) -> io::Result<usize> {
 #[inline]
 fn get_str(buf: &[u8]) -> io::Result<&str> {
     str::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn rows_affected(tag: &'static [u8]) -> u64 {
+        CommandCompleteBody {
+            tag: Bytes::from_static(tag),
+        }
+        .rows_affected()
+    }
+
+    #[test]
+    fn command_complete_rows_affected() {
+        assert_eq!(rows_affected(b"INSERT 0 2"), 2);
+        assert_eq!(rows_affected(b"INSERT 0 0"), 0);
+        assert_eq!(rows_affected(b"SELECT 5"), 5);
+        assert_eq!(rows_affected(b"UPDATE 1214"), 1214);
+        assert_eq!(rows_affected(b"COPY 18446744073709551615"), u64::MAX);
+    }
+
+    #[test]
+    fn command_complete_no_rows_affected() {
+        assert_eq!(rows_affected(b""), 0);
+        assert_eq!(rows_affected(b"COMMIT"), 0);
+        assert_eq!(rows_affected(b"ROLLBACK"), 0);
+        assert_eq!(rows_affected(b"CREATE TABLE"), 0);
+        assert_eq!(rows_affected(b"SELECT "), 0);
+        assert_eq!(rows_affected(b"SELECT 12abc"), 0);
+        assert_eq!(rows_affected(b"SELECT -1"), 0);
+    }
 }

@@ -9,7 +9,7 @@ use fallible_iterator::FallibleIterator;
 use futures_util::Stream;
 use log::{Level, debug, log_enabled};
 use pin_project_lite::pin_project;
-use postgres_protocol::message::backend::{CommandCompleteBody, Message};
+use postgres_protocol::message::backend::Message;
 use postgres_protocol::message::frontend;
 use postgres_types::Type;
 use std::fmt;
@@ -160,7 +160,7 @@ where
 
             Message::DataRow(_) => {}
             Message::CommandComplete(body) => {
-                rows = extract_row_affected(&body)?;
+                rows = body.rows_affected();
             }
 
             Message::EmptyQueryResponse => rows = 0,
@@ -192,19 +192,6 @@ pub async fn query_portal(
     })
 }
 
-/// Extract the number of rows affected from [`CommandCompleteBody`].
-pub fn extract_row_affected(body: &CommandCompleteBody) -> Result<u64, Error> {
-    let rows = body
-        .tag()
-        .map_err(Error::parse)?
-        .rsplit(' ')
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap_or(0);
-    Ok(rows)
-}
-
 pub async fn execute<P, I>(
     client: &InnerClient,
     statement: Statement,
@@ -233,7 +220,7 @@ where
         match responses.next().await? {
             Message::DataRow(_) => {}
             Message::CommandComplete(body) => {
-                rows = extract_row_affected(&body)?;
+                rows = body.rows_affected();
             }
             Message::EmptyQueryResponse => rows = 0,
             Message::ReadyForQuery(_) => return Ok(rows),
@@ -352,7 +339,7 @@ impl Stream for RowStream {
                     return Poll::Ready(Some(Ok(Row::new(this.statement.clone(), body)?)));
                 }
                 Message::CommandComplete(body) => {
-                    *this.rows_affected = Some(extract_row_affected(&body)?);
+                    *this.rows_affected = Some(body.rows_affected());
                 }
                 Message::EmptyQueryResponse | Message::PortalSuspended => {}
                 Message::ReadyForQuery(_) => return Poll::Ready(None),

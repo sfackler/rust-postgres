@@ -149,6 +149,7 @@ pub use crate::transaction::Transaction;
 pub use crate::transaction_builder::{IsolationLevel, TransactionBuilder};
 use crate::types::ToSql;
 pub use fallible_iterator;
+pub use postgres_protocol::message::backend::CommandCompleteBody;
 use std::sync::Arc;
 
 pub mod binary_copy;
@@ -254,9 +255,9 @@ pub enum SimpleQueryMessage {
     /// A row of data.
     Row(SimpleQueryRow),
     /// A statement in the query has completed.
-    ///
-    /// The number of rows modified or selected is returned.
-    CommandComplete(u64),
+    CommandComplete(CommandCompleteBody),
+    /// The query was empty.
+    EmptyQuery,
     /// Column values of the proceeding row values
     RowDescription(Arc<[SimpleColumn]>),
 }
